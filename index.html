@@ -4,19 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Receipt row scanner</title>
-<meta name="claude:search" content="A phone-friendly receipt scanner. Take one photo of several store receipts and Claude reads each one, returning spreadsheet rows with date, handwritten card number, 13-digit barcode, subtotal, transaction number and lane. Rows can be checked, edited and copied as tab-separated text to paste into Excel or Google Sheets. Also called a receipt OCR tool or receipt-to-spreadsheet converter.">
+<meta name="claude:search" content="A phone-friendly receipt scanner with a spreadsheet-style grid. Paste in an existing table, take one photo of several store receipts, and Claude adds a row per receipt with date, handwritten card number, 13-digit barcode, subtotal, transaction number and lane. Duplicates are highlighted and can be removed in one tap, and rows copy as tab-separated text for Excel. Also called a receipt OCR tool or receipt-to-spreadsheet converter.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0f1c,#eef1fb);--mut:light-dark(#4a5270,#a4acc8);--zone:light-dark(#eef2ff,#141a2e);--line:light-dark(#d5dcf3,#263052);--blue:#1240e0;--warn:light-dark(#b43a00,#ffab73);--warnbg:light-dark(#fff1e6,#33200f);--ok:light-dark(#0b7a3b,#6fdc9c)}
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0f1c,#eef1fb);--mut:light-dark(#4a5270,#a4acc8);--zone:light-dark(#eef2ff,#141a2e);--line:light-dark(#d5dcf3,#263052);--grid:light-dark(#d4d7de,#2b3350);--hd:light-dark(#f3f4f7,#161c30);--blue:#1240e0;--sel:light-dark(#1240e0,#7d9bff);--warn:light-dark(#b43a00,#ffab73);--warnbg:light-dark(#fff1e6,#33200f);--dup:light-dark(#fdf3c4,#3a3410);--dupink:light-dark(#7a5d00,#f2d36b);--ok:light-dark(#0b7a3b,#6fdc9c)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
 h1,h2{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.05;margin:0}
-button,label.btn{font:600 16px/1 Inter,system-ui,sans-serif;min-height:44px;padding:0 18px;border-radius:10px;border:2px solid var(--blue);background:var(--blue);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+button,label.btn{font:600 16px/1 Inter,system-ui,sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:2px solid var(--blue);background:var(--blue);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px}
 button.alt,label.alt{background:transparent;color:var(--ink);border-color:var(--line)}
-button:focus-visible,label.btn:focus-within,input:focus-visible,select:focus-visible{outline:3px solid #ff8f3a;outline-offset:2px}
-button:disabled{opacity:.5;cursor:default}
+button:focus-visible,label.btn:focus-within,select:focus-visible,textarea:focus-visible{outline:3px solid #ff8f3a;outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
 .scroll{overflow-x:auto}[hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
@@ -31,32 +31,32 @@ header p{margin:8px 0 0;max-width:62ch;color:#dfe6ff}
 </style>
 <header><div class="in">
 <h1>Receipt row scanner</h1>
-<p>Snap one photo of several receipts. Each receipt becomes a row you can check and paste into Excel.</p>
+<p>Paste in your existing sheet, snap photos of several receipts at a time, and each receipt becomes a row. Duplicates are flagged.</p>
 </div></header>
 
 <style>
 main{max-width:1240px;margin:0 auto;padding:20px 16px 48px;display:grid;gap:20px}
-.shoot{background:var(--zone);border:1px solid var(--line);border-radius:14px;padding:18px;display:grid;gap:14px}
-.acts{display:flex;flex-wrap:wrap;gap:10px}
-.acts input{position:absolute;width:1px;height:1px;opacity:0}
-#preview{display:none;max-height:340px;width:auto;max-width:100%;border-radius:10px;border:1px solid var(--line);justify-self:start}
+.panel{background:var(--zone);border:1px solid var(--line);border-radius:14px;padding:18px;display:grid;gap:14px}
+.acts{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.acts input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+#preview{display:none;max-height:260px;width:auto;max-width:100%;border-radius:10px;border:1px solid var(--line);justify-self:start}
 #status{margin:0;color:var(--mut);min-height:1.5em}
-#status.err{color:var(--warn)}
-#status.ok{color:var(--ok)}
-.cols{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
-.cols li{background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:14px}
-</style>
-<main>
-<style>
+#status.err{color:var(--warn)}#status.ok{color:var(--ok)}
 .keybox{border:1px solid var(--line);border-radius:14px;padding:4px 18px}
 .keybox[open]{padding-bottom:18px}
-.keybox summary{font-weight:600}
-.keyrow{display:grid;gap:10px;margin-top:6px}
-.keyrow input,.keyrow select{font:16px Inter,sans-serif;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 12px;width:100%}
+.keybox summary{font-weight:600;min-height:44px;display:flex;align-items:center;cursor:pointer}
+.keyrow{display:grid;gap:10px}
+.keyrow input,.keyrow select,.opt select{font:16px Inter,sans-serif;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 12px;width:100%}
 .keyrow p{margin:0;font-size:14px;color:var(--mut)}
-.keyrow a{color:var(--blue)}
+a{color:var(--sel)}
+.opt{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:15px;color:var(--mut);align-items:center}
+.opt label{display:inline-flex;align-items:center;gap:8px;min-height:44px}
+.opt select{width:auto;min-height:40px}
+.opt input[type=checkbox]{width:20px;height:20px}
 </style>
-<details class="keybox" id="keybox">
+<main>
+
+<details class="keybox" id="keybox" hidden>
 <summary id="keysum">Settings: Anthropic API key</summary>
 <div class="keyrow">
 <label for="apikey">API key</label>
@@ -67,161 +67,279 @@ main{max-width:1240px;margin:0 auto;padding:20px 16px 48px;display:grid;gap:20px
 <option value="claude-opus-5-5">Claude Opus 5.5 (best at messy handwriting)</option>
 </select>
 <div class="acts"><button id="savekey">Save on this device</button><button id="forget" class="alt">Forget key</button></div>
-<p>The key is stored only in this browser and sent only to Anthropic. Get one at <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>. Each scan is billed to that account.</p>
+<p>The key is stored only in this browser and sent only to Anthropic. Get one at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>. Each scan is billed to that account.</p>
 </div>
 </details>
 
-<section class="shoot" aria-labelledby="h-scan">
-<h2 id="h-scan" style="font-size:24px">1. Photo of your receipts</h2>
+<section class="panel" aria-labelledby="h-scan">
+<h2 id="h-scan" style="font-size:22px">Scan receipts</h2>
 <div class="acts">
 <label class="btn">Take photo<input id="cam" type="file" accept="image/*" capture="environment"></label>
-<label class="btn alt">Choose from gallery<input id="pick" type="file" accept="image/*" multiple></label>
+<label class="btn alt">Choose photos<input id="pick" type="file" accept="image/*" multiple></label>
 </div>
 <img id="preview" alt="Photo being scanned">
-<p id="status" role="status">Lay the receipts flat and side by side, with good light and the blue pen numbers visible.</p>
-<ul class="cols" aria-label="Columns produced">
-<li>Date</li><li>TYC card</li><li>Barcode (13 digits)</li><li>Subtotal</li><li>Trs #</li><li>Lane</li>
-</ul>
+<p id="status" role="status">Lay 3–5 receipts flat side by side in good light, with the pen numbers visible.</p>
+<div class="opt"><label>Date format for scanned rows
+<select id="dfmt"><option value="mdy">12/19/2026</option><option value="iso">2026-12-19</option><option value="dmy">19/12/2026</option></select></label></div>
 </section>
 
 <style>
-.res{display:grid;gap:12px}
-.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between}
-.bar .acts{gap:8px}
-.opt{display:flex;flex-wrap:wrap;gap:16px;font-size:15px;color:var(--mut)}
-.opt label{display:inline-flex;align-items:center;gap:6px;min-height:44px}
-.opt input{width:20px;height:20px}
-.opt select{font:16px Inter,sans-serif;min-height:40px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 8px}
-table{border-collapse:collapse;width:100%;min-width:760px}
-th{font:600 13px Inter,sans-serif;color:var(--mut);text-align:left;padding:8px 6px;border-bottom:2px solid var(--ink)}
-td{padding:6px;border-bottom:1px solid var(--line);vertical-align:top}
-td input{width:100%;font:16px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
-td.n{color:var(--mut);font-size:14px;padding-top:14px;width:28px}
-tr.flag td{background:var(--warnbg)}
-td input.bad{border-color:var(--warn);border-width:2px}
-.note{font-size:13px;color:var(--warn);margin-top:4px}
-td .x{min-height:40px;padding:0 12px;background:transparent;color:var(--mut);border-color:var(--line)}
-#empty{color:var(--mut);margin:0;padding:24px;border:2px dashed var(--line);border-radius:14px;text-align:center}
-#tsv{width:100%;min-height:120px;font:14px/1.4 ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--zone);color:var(--ink)}
-details summary{cursor:pointer;color:var(--mut);min-height:44px;display:flex;align-items:center}
+.sheet{display:grid;gap:10px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.tools .acts{gap:8px}
+.tools button{min-height:42px;padding:0 14px;font-size:15px}
+button.dupbtn{background:var(--dup);color:var(--dupink);border-color:var(--dupink)}
+.wrap{overflow:auto;max-height:70vh;border:1px solid var(--grid);border-radius:8px;background:var(--bg)}
+table.xl{border-collapse:separate;border-spacing:0;font:16px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;min-width:100%}
+.xl th,.xl td{border-right:1px solid var(--grid);border-bottom:1px solid var(--grid);padding:0;height:38px;white-space:nowrap}
+.xl thead th{background:var(--hd);color:var(--mut);font:600 13px/1 Inter,sans-serif;text-align:center;position:sticky;z-index:2}
+.xl thead tr.letters th{top:0;height:24px;font-weight:500}
+.xl thead tr.names th{top:24px;height:32px;color:var(--ink);text-align:left;padding:0 8px}
+.xl td.rn,.xl th.rn{background:var(--hd);color:var(--mut);font:500 13px Inter,sans-serif;text-align:center;width:44px;min-width:44px}
+.xl td input{display:block;width:100%;height:37px;border:0;outline:0;background:transparent;color:var(--ink);font:inherit;padding:0 8px}
+.xl td:focus-within{box-shadow:inset 0 0 0 2px var(--sel)}
+.xl td.c0{min-width:128px}.xl td.c1{min-width:150px}.xl td.c2{min-width:170px}.xl td.c3{min-width:96px}.xl td.c4{min-width:96px}.xl td.c5{min-width:64px}
+.xl td.c3 input,.xl td.c4 input,.xl td.c5 input{text-align:right}
+.xl td.note{font:13px/1.3 Inter,sans-serif;color:var(--warn);padding:0 8px;min-width:200px;white-space:normal}
+.xl td.del{width:44px;text-align:center}
+.xl td.del button{min-height:36px;width:36px;padding:0;border:0;background:transparent;color:var(--mut);font-size:16px}
+.xl tr.dup td{background:var(--dup)}
+.xl tr.dup td.rn{color:var(--dupink);font-weight:700}
+.xl tr.flag td.bad{background:var(--warnbg)}
+.xl td.bad input{color:var(--warn);font-weight:600}
+.sb{display:flex;flex-wrap:wrap;gap:6px 18px;font:14px Inter,sans-serif;color:var(--mut);padding:2px 4px}
+.sb b{color:var(--ink)}
+.sb .d b{color:var(--dupink)}.sb .f b{color:var(--warn)}
+.imp textarea,#tsv{width:100%;min-height:110px;font:14px/1.4 ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--bg);color:var(--ink)}
+details.imp,details.raw{border-top:1px solid var(--line);padding-top:4px}
+details.imp summary,details.raw summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+details.raw summary{font-weight:500;color:var(--mut)}
+.hint{margin:0;font-size:14px;color:var(--mut)}
+#confirm{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--warnbg);padding:12px;border-radius:10px}
 </style>
-<section class="res" aria-labelledby="h-rows">
-<div class="bar">
-<h2 id="h-rows" style="font-size:24px">2. Rows <span id="count" style="color:var(--mut);font-weight:500"></span></h2>
+<section class="sheet" aria-labelledby="h-rows">
+<div class="tools">
+<h2 id="h-rows" style="font-size:22px">Sheet</h2>
 <div class="acts">
-<button id="copy" disabled>Copy rows</button>
-<button id="clear" class="alt" disabled>Clear all</button>
+<button id="copy">Copy all</button>
+<button id="dedupe" class="dupbtn" disabled>Remove duplicates</button>
+<button id="undo" class="alt" disabled>Undo</button>
+<button id="addrow" class="alt">+ Row</button>
+<button id="clear" class="alt">Clear</button>
 </div>
 </div>
-<div class="opt">
-<label><input type="checkbox" id="hdr"> Include header row</label>
-<label>Date format
-<select id="dfmt"><option value="mdy">12/19/2026 (as printed)</option><option value="iso">2026-12-19</option><option value="dmy">19/12/2026</option></select></label>
+<div id="confirm" hidden><span>Remove every row from the sheet?</span><button id="yes">Remove all</button><button id="no" class="alt">Keep</button></div>
+
+<details class="imp" id="imp">
+<summary>Paste your existing table</summary>
+<div style="display:grid;gap:10px">
+<p class="hint">Copy the rows from Excel (Date, TYC card, Barcode, Subtotal, Trs #, Lane) and paste them here. A header row is skipped automatically. You can also paste straight into any cell in the grid.</p>
+<textarea id="impbox" placeholder="Paste rows from Excel here"></textarea>
+<div class="acts"><button id="impgo">Add to sheet</button><button id="impreplace" class="alt">Replace sheet</button></div>
 </div>
-<div id="confirm" hidden style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--warnbg);padding:12px;border-radius:10px">
-<span>Remove all rows?</span><button id="yes">Remove</button><button id="no" class="alt">Keep</button>
-</div>
-<p id="empty">No receipts scanned yet.</p>
-<div class="scroll"><table id="tbl" hidden>
-<thead><tr><th></th><th>Date</th><th>TYC card</th><th>Barcode</th><th>Subtotal</th><th>Trs #</th><th>Lane</th><th></th></tr></thead>
+</details>
+
+<div class="wrap" id="wrap">
+<table class="xl" id="tbl">
+<thead>
+<tr class="letters"><th class="rn"></th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th><th>F</th><th>G</th><th></th></tr>
+<tr class="names"><th class="rn"></th><th>Date</th><th>TYC card</th><th>Barcode</th><th>Subtotal</th><th>Trs #</th><th>Lane</th><th>Check</th><th></th></tr>
+</thead>
 <tbody id="rows"></tbody>
-</table></div>
-<details><summary>Show copy text (if the Copy button doesn't work, select this and copy)</summary>
-<textarea id="tsv" readonly></textarea></details>
-<p style="color:var(--mut);font-size:14px;margin:0">Highlighted rows failed a check: the barcode should contain the lane and Trs number, and the handwritten card number is the hardest to read. Tap any cell to fix it.</p>
+</table>
+</div>
+<div class="sb" aria-live="polite"><span><b id="nrows">0</b> rows</span><span class="d"><b id="ndup">0</b> duplicates</span><span class="f"><b id="nflag">0</b> to check</span></div>
+<div class="opt"><label><input type="checkbox" id="hdr"> Include header row when copying</label></div>
+<p class="hint">Yellow rows share a barcode with another row (or are identical). <b>Remove duplicates</b> keeps the first copy. Orange cells failed a check: the barcode should contain the lane and Trs #. Column G is only a note and is never copied.</p>
+<details class="raw"><summary>Show copy text (if Copy doesn't work, select this and copy)</summary><textarea id="tsv" readonly></textarea></details>
 </section>
 </main>
 
 <script>
 {
 const $ = id => document.getElementById(id);
-const F = ['date','tyc','barcode','subtotal','trs','lane'];
-let rows = [];
+const NAMES = ['Date','TYC card','Barcode','Subtotal','Trs #','Lane'];
+const NC = 6;
+let rows = [];            // [{c:[6 strings], u:bool tyc unsure, s:bool scanned}]
+let undo = [];
 let sample = null;
+const CLAUDE = !!(window.claude && window.claude.use);
 
-const save = () => { try { localStorage.setItem('rcpt-rows', JSON.stringify(rows)); localStorage.setItem('rcpt-opts', JSON.stringify({hdr:$('hdr').checked,dfmt:$('dfmt').value})); } catch(e) {} };
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const digits = s => String(s ?? '').replace(/\D/g,'');
-
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const blank = () => ({c:Array(NC).fill(''), u:false, s:false});
 function status(msg, cls) { const s = $('status'); s.textContent = msg; s.className = cls || ''; }
 
-function fmtDate(d) {
-  const m = String(d||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return d || '';
-  const f = $('dfmt').value;
-  return f === 'iso' ? d : f === 'dmy' ? `${m[3]}/${m[2]}/${m[1]}` : `${m[2]}/${m[3]}/${m[1]}`;
-}
+let saveT;
+function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem('rcpt-rows', JSON.stringify(rows)); localStorage.setItem('rcpt-opts', JSON.stringify({hdr:$('hdr').checked, dfmt:$('dfmt').value})); } catch(e) {} }, 250); }
+function pushUndo() { undo.push(JSON.stringify(rows)); if (undo.length > 30) undo.shift(); $('undo').disabled = false; }
+$('undo').addEventListener('click', () => { const s = undo.pop(); if (s) { rows = JSON.parse(s); render(); status('Undone.'); } $('undo').disabled = !undo.length; });
 
+/* ---------- checks & duplicates ---------- */
 function check(r) {
-  const bad = {}, notes = [];
-  const b = digits(r.barcode);
-  if (b.length !== 13) { bad.barcode = 1; notes.push('Barcode should be 13 digits'); }
-  else {
-    if (r.trs && b.slice(6,12) !== digits(r.trs).padStart(6,'0')) { bad.trs = bad.barcode = 1; notes.push('Trs # does not match barcode'); }
-    if (r.lane && +b.slice(4,6) !== +digits(r.lane)) { bad.lane = 1; notes.push('Lane does not match barcode'); }
+  const bad = new Set(), notes = [];
+  const [date, tyc, bc, sub, trs, lane] = r.c;
+  const b = digits(bc);
+  if (bc.trim() && b.length !== 13) { bad.add(2); notes.push('Barcode should be 13 digits'); }
+  if (b.length === 13) {
+    if (trs.trim() && b.slice(6,12) !== digits(trs).padStart(6,'0').slice(-6)) { bad.add(4); bad.add(2); notes.push('Trs # not in barcode'); }
+    if (lane.trim() && +b.slice(4,6) !== +digits(lane)) { bad.add(5); notes.push('Lane not in barcode'); }
   }
-  if (!digits(r.tyc)) { bad.tyc = 1; notes.push('No handwritten card number read'); }
-  else if (r.tycUnsure) { bad.tyc = 1; notes.push('Card number was hard to read'); }
-  if (!/^\d+(\.\d{2})$/.test(String(r.subtotal||''))) { bad.subtotal = 1; notes.push('Check subtotal'); }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.date||''))) { bad.date = 1; notes.push('Check date'); }
+  if (r.s && !digits(tyc)) { bad.add(1); notes.push('No card number read'); }
+  else if (r.u) { bad.add(1); notes.push('Card number hard to read'); }
+  if (sub.trim() && !/^\$?\s*\d+(\.\d{1,2})?$/.test(sub.trim().replace(/,/g,''))) { bad.add(3); notes.push('Check subtotal'); }
+  if (r.s && !date.trim()) { bad.add(0); notes.push('No date read'); }
   return {bad, notes};
 }
+function keyOf(r) {
+  const b = digits(r.c[2]);
+  if (b.length >= 10) return 'b' + b;
+  const norm = r.c.map(x => x.trim().toLowerCase());
+  return norm.some(Boolean) ? 'r' + norm.join('|') : null;
+}
+function dupInfo() {
+  const first = new Map(), groups = new Map(), extra = new Set();
+  rows.forEach((r, i) => {
+    const k = keyOf(r); if (!k) return;
+    if (!first.has(k)) first.set(k, i); else extra.add(i);
+    groups.set(k, (groups.get(k) || 0) + 1);
+  });
+  const inGroup = new Set(rows.map((r, i) => (groups.get(keyOf(r)) || 0) > 1 ? i : -1).filter(i => i >= 0));
+  return {inGroup, extra, first};
+}
 
+/* ---------- grid ---------- */
 function render() {
-  const tb = $('rows');
-  tb.innerHTML = rows.map((r,i) => {
+  if (!rows.length) rows.push(blank());
+  $('rows').innerHTML = rows.map((r, i) =>
+    `<tr data-r="${i}"><td class="rn">${i+1}</td>${r.c.map((v, c) =>
+      `<td class="c${c}"><input data-r="${i}" data-c="${c}" value="${esc(v)}" aria-label="${NAMES[c]} row ${i+1}" autocomplete="off" spellcheck="false" ${c===2||c===4||c===5||c===1?'inputmode="numeric"':c===3?'inputmode="decimal"':''}></td>`).join('')
+    }<td class="note"></td><td class="del"><button data-del="${i}" aria-label="Delete row ${i+1}">✕</button></td></tr>`).join('');
+  refresh();
+}
+function refresh() {
+  const {inGroup, extra, first} = dupInfo();
+  let flagged = 0;
+  [...$('rows').rows].forEach((tr, i) => {
+    const r = rows[i]; if (!r) return;
     const {bad, notes} = check(r);
-    const cell = k => `<td><input data-i="${i}" data-k="${k}" aria-label="${k} row ${i+1}" inputmode="${k==='date'?'text':'decimal'}" value="${esc(k==='date'?fmtDate(r[k]):r[k])}" class="${bad[k]?'bad':''}">${k==='tyc'&&notes.length?`<div class="note">${esc(notes.join(' · '))}</div>`:''}</td>`;
-    return `<tr class="${notes.length?'flag':''}"><td class="n">${i+1}</td>${F.map(cell).join('')}<td><button class="x" data-del="${i}" aria-label="Delete row ${i+1}">✕</button></td></tr>`;
-  }).join('');
-  const has = rows.length > 0;
-  $('tbl').hidden = !has; $('empty').hidden = has;
-  $('copy').disabled = $('clear').disabled = !has;
-  $('count').textContent = has ? `(${rows.length})` : '';
+    if (notes.length) flagged++;
+    const isDup = inGroup.has(i);
+    tr.classList.toggle('dup', isDup);
+    tr.classList.toggle('flag', notes.length > 0);
+    [...tr.cells].slice(1, 1 + NC).forEach((td, c) => td.classList.toggle('bad', bad.has(c)));
+    let n = notes.slice();
+    if (isDup) { const f = first.get(keyOf(r)); n.unshift(f === i ? 'Duplicated below' : `Duplicate of row ${f+1}`); }
+    tr.cells[1 + NC].textContent = n.join(' · ');
+  });
+  $('nrows').textContent = rows.filter(r => r.c.some(v => v.trim())).length;
+  $('ndup').textContent = extra.size;
+  $('nflag').textContent = flagged;
+  $('dedupe').disabled = !extra.size;
+  $('dedupe').textContent = extra.size ? `Remove ${extra.size} duplicate${extra.size>1?'s':''}` : 'Remove duplicates';
+  $('copy').disabled = !rows.some(r => r.c.some(v => v.trim()));
   $('tsv').value = tsv();
   save();
 }
-
 function tsv() {
-  const out = rows.map(r => [fmtDate(r.date), digits(r.tyc), digits(r.barcode), r.subtotal, digits(r.trs), r.lane].join('\t'));
-  if ($('hdr').checked) out.unshift(['Date','TYC card','Barcode','Subtotal','Trs #','Lane'].join('\t'));
+  const out = rows.filter(r => r.c.some(v => v.trim())).map(r => r.c.map((v, c) => c === 3 ? v.trim().replace(/^\$\s*/, '') : v.trim()).join('\t'));
+  if ($('hdr').checked) out.unshift(NAMES.join('\t'));
   return out.join('\n');
 }
-
-function parseDateInput(v) {
-  v = v.trim();
-  let m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-  if (m) return `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
-  m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (m) {
-    const [a,b] = $('dfmt').value === 'dmy' ? [m[2],m[1]] : [m[1],m[2]];
-    return `${m[3]}-${a.padStart(2,'0')}-${b.padStart(2,'0')}`;
-  }
-  return v;
+const cellInput = (r, c) => $('rows').querySelector(`input[data-r="${r}"][data-c="${c}"]`);
+function focusCell(r, c) {
+  r = Math.max(0, r); c = Math.max(0, Math.min(NC - 1, c));
+  if (r >= rows.length) { rows.push(blank()); render(); }
+  const el = cellInput(r, c); if (el) { el.focus(); el.select(); }
 }
 
-$('rows').addEventListener('change', e => {
-  const t = e.target; if (!t.dataset.k) return;
-  const r = rows[+t.dataset.i]; const k = t.dataset.k;
-  r[k] = k === 'date' ? parseDateInput(t.value) : t.value.trim();
-  if (k === 'tyc') r.tycUnsure = false;
-  render();
+$('rows').addEventListener('input', e => {
+  const t = e.target; if (!t.dataset.c) return;
+  const r = rows[+t.dataset.r]; const c = +t.dataset.c;
+  r.c[c] = t.value; if (c === 1) r.u = false;
+  refresh();
+});
+$('rows').addEventListener('keydown', e => {
+  const t = e.target; if (!t.dataset.c) return;
+  const r = +t.dataset.r, c = +t.dataset.c;
+  const atStart = t.selectionStart === 0 && t.selectionEnd === 0;
+  const atEnd = t.selectionStart === t.value.length;
+  if (e.key === 'Enter') { e.preventDefault(); focusCell(e.shiftKey ? r - 1 : r + 1, c); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); if (r + 1 < rows.length) focusCell(r + 1, c); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); focusCell(r - 1, c); }
+  else if (e.key === 'ArrowLeft' && atStart && c > 0) { e.preventDefault(); focusCell(r, c - 1); }
+  else if (e.key === 'ArrowRight' && atEnd && c < NC - 1) { e.preventDefault(); focusCell(r, c + 1); }
+});
+$('rows').addEventListener('paste', e => {
+  const t = e.target; if (!t.dataset.c) return;
+  const text = (e.clipboardData || window.clipboardData).getData('text');
+  if (!/[\t\n]/.test(text.replace(/\s+$/, ''))) return;
+  e.preventDefault();
+  const n = pasteGrid(text, +t.dataset.r, +t.dataset.c);
+  status(`Pasted ${n} row${n===1?'':'s'}.`, 'ok');
 });
 $('rows').addEventListener('click', e => {
   const d = e.target.closest('[data-del]'); if (!d) return;
-  rows.splice(+d.dataset.del, 1); render();
-});
-$('hdr').addEventListener('change', render);
-$('dfmt').addEventListener('change', render);
-$('clear').addEventListener('click', () => { $('confirm').hidden = false; });
-$('no').addEventListener('click', () => { $('confirm').hidden = true; });
-$('yes').addEventListener('click', () => { rows = []; $('confirm').hidden = true; render(); status('Cleared.'); });
-$('copy').addEventListener('click', async () => {
-  const text = tsv();
-  try { await navigator.clipboard.writeText(text); status(`Copied ${rows.length} row${rows.length>1?'s':''}. Paste into the first cell in Excel.`, 'ok'); }
-  catch(e) { $('tsv').closest('details').open = true; $('tsv').focus(); $('tsv').select(); status('Copy was blocked here — the text below is selected, copy it from there.', 'err'); }
+  pushUndo(); rows.splice(+d.dataset.del, 1); render();
 });
 
+function parseTSV(text) {
+  let lines = text.replace(/\r\n?/g, '\n').split('\n');
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  let grid = lines.map(l => l.includes('\t') ? l.split('\t') : l.includes(',') ? l.split(',') : l.trim().split(/\s{2,}/));
+  if (grid.length && /date/i.test(grid[0].join(' ')) && /(trs|barcode|card|tyc|lane|subtotal)/i.test(grid[0].join(' '))) grid.shift();
+  return grid.map(cells => cells.map(v => v.trim()));
+}
+function pasteGrid(text, r0, c0, noUndo) {
+  const grid = parseTSV(text); if (!grid.length) return 0;
+  if (!noUndo) pushUndo();
+  grid.forEach((cells, i) => {
+    const r = r0 + i;
+    while (rows.length <= r) rows.push(blank());
+    cells.forEach((v, j) => { if (c0 + j < NC) rows[r].c[c0 + j] = v; });
+    rows[r].s = false; rows[r].u = false;
+  });
+  render();
+  return grid.length;
+}
+const lastFilled = () => { let i = rows.length; while (i > 0 && !rows[i-1].c.some(v => v.trim())) i--; return i; };
+$('impgo').addEventListener('click', () => {
+  const t = $('impbox').value; if (!t.trim()) { status('Paste your rows in the box first.', 'err'); return; }
+  const at = lastFilled(); rows.length = at;
+  const n = pasteGrid(t, at, 0); $('impbox').value = ''; $('imp').open = false;
+  status(`Added ${n} row${n===1?'':'s'} from your table.`, 'ok');
+});
+$('impreplace').addEventListener('click', () => {
+  const t = $('impbox').value; if (!t.trim()) { status('Paste your rows in the box first.', 'err'); return; }
+  pushUndo(); rows = [];
+  const n = pasteGrid(t, 0, 0, true);
+  $('impbox').value = ''; $('imp').open = false;
+  status(`Sheet replaced with ${n} row${n===1?'':'s'}.`, 'ok');
+});
+
+$('addrow').addEventListener('click', () => { pushUndo(); rows.push(blank()); render(); focusCell(rows.length - 1, 0); });
+$('dedupe').addEventListener('click', () => {
+  const {extra} = dupInfo(); if (!extra.size) return;
+  pushUndo(); rows = rows.filter((r, i) => !extra.has(i)); render();
+  status(`Removed ${extra.size} duplicate${extra.size>1?'s':''}. Tap Undo to bring them back.`, 'ok');
+});
+$('clear').addEventListener('click', () => { $('confirm').hidden = false; });
+$('no').addEventListener('click', () => { $('confirm').hidden = true; });
+$('yes').addEventListener('click', () => { pushUndo(); rows = []; $('confirm').hidden = true; render(); status('Sheet cleared. Tap Undo to bring it back.'); });
+$('hdr').addEventListener('change', refresh);
+$('dfmt').addEventListener('change', save);
+$('copy').addEventListener('click', async () => {
+  const text = tsv(), n = text ? text.split('\n').length - ($('hdr').checked ? 1 : 0) : 0;
+  try { await navigator.clipboard.writeText(text); status(`Copied ${n} row${n===1?'':'s'}. Paste into the first cell in Excel.`, 'ok'); }
+  catch (e) { const d = $('tsv').closest('details'); d.open = true; $('tsv').focus(); $('tsv').select(); status('Copy was blocked here — the text below is selected, copy it from there.', 'err'); }
+});
+
+/* ---------- reading receipts ---------- */
+function fmtDate(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); if (!m) return iso || '';
+  const f = $('dfmt').value;
+  return f === 'iso' ? iso : f === 'dmy' ? `${m[3]}/${m[2]}/${m[1]}` : `${m[2]}/${m[3]}/${m[1]}`;
+}
 async function shrink(file) {
   const img = await createImageBitmap(file).catch(() => null);
   if (!img) return file;
@@ -229,58 +347,8 @@ async function shrink(file) {
   const c = document.createElement('canvas');
   c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-  // API limit is 5 MB per image (base64 adds ~33%), so step quality down if needed
-  for (const q of [0.9, 0.8, 0.7, 0.6]) {
-    const b = await new Promise(r => c.toBlob(r, 'image/jpeg', q));
-    if (b && b.size < 3.6e6) return b;
-  }
+  for (const q of [0.9, 0.8, 0.7, 0.6]) { const b = await new Promise(r => c.toBlob(r, 'image/jpeg', q)); if (b && b.size < 3.6e6) return b; }
   return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.5));
-}
-
-const KEY = 'rcpt-apikey', MODEL = 'rcpt-model';
-const getKey = () => { try { return localStorage.getItem(KEY) || $('apikey').value.trim(); } catch (e) { return $('apikey').value.trim(); } };
-function showKeyState() {
-  let k = ''; try { k = localStorage.getItem(KEY) || ''; } catch (e) {}
-  $('keysum').textContent = k ? `Settings: API key saved (…${k.slice(-4)})` : 'Settings: add your Anthropic API key';
-  if (!k) $('keybox').open = true;
-}
-$('savekey').addEventListener('click', () => {
-  const k = $('apikey').value.trim();
-  if (!k) { status('Paste your API key first.', 'err'); return; }
-  try { localStorage.setItem(KEY, k); localStorage.setItem(MODEL, $('model').value); } catch (e) {}
-  $('apikey').value = ''; $('keybox').open = false; showKeyState(); status('Key saved on this device. Ready to scan.', 'ok');
-});
-$('forget').addEventListener('click', () => { try { localStorage.removeItem(KEY); } catch (e) {} $('apikey').value = ''; showKeyState(); status('Key removed from this device.'); });
-$('model').addEventListener('change', () => { try { localStorage.setItem(MODEL, $('model').value); } catch (e) {} });
-try { const m = localStorage.getItem(MODEL); if (m) $('model').value = m; } catch (e) {}
-showKeyState();
-
-const toB64 = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
-
-async function askClaude(blob) {
-  const data = await toB64(blob);
-  const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-api-key': getKey(),
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-access': 'true'
-    },
-    body: JSON.stringify({
-      model: $('model').value,
-      max_tokens: 4000,
-      messages: [{ role: 'user', content: [
-        { type: 'image', source: { type: 'base64', media_type: blob.type || 'image/jpeg', data } },
-        { type: 'text', text: PROMPT }
-      ]}]
-    })
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw { status: r.status, message: j?.error?.message };
-  const text = (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
-  const m = text.match(/\{[\s\S]*\}/);
-  try { return JSON.parse(m ? m[0] : text); } catch (e) { throw { parse: true }; }
 }
 
 const PROMPT = `You are reading a photo that contains one or more Longo's grocery store receipts (Ontario, Canada). Extract one record per receipt visible in the photo, ordered left to right, then top to bottom. Skip a receipt only if its printed details are completely unreadable.
@@ -297,56 +365,108 @@ Return ONLY JSON in this shape, no other text:
 {"receipts":[{"date":"YYYY-MM-DD","tyc":"45170216847","tyc_unsure":false,"barcode":"9917021632442","subtotal":"92.19","trs":"163244","lane":"2"}]}
 Rules: date as YYYY-MM-DD; subtotal as a plain number with 2 decimals, no $; lane as a plain number without leading zeros; use "" for any field you cannot find.`;
 
+/* API-key mode (outside claude.ai) */
+const KEY = 'rcpt-apikey', MODEL = 'rcpt-model';
+const storedKey = () => { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } };
+const getKey = () => storedKey() || $('apikey').value.trim();
+function showKeyState() {
+  const k = storedKey();
+  $('keysum').textContent = k ? `Settings: API key saved (…${k.slice(-4)})` : 'Settings: add your Anthropic API key';
+  if (!k) $('keybox').open = true;
+}
+$('savekey').addEventListener('click', () => {
+  const k = $('apikey').value.trim();
+  if (!k) { status('Paste your API key first.', 'err'); return; }
+  try { localStorage.setItem(KEY, k); localStorage.setItem(MODEL, $('model').value); } catch (e) {}
+  $('apikey').value = ''; $('keybox').open = false; showKeyState(); status('Key saved on this device. Ready to scan.', 'ok');
+});
+$('forget').addEventListener('click', () => { try { localStorage.removeItem(KEY); } catch (e) {} $('apikey').value = ''; showKeyState(); status('Key removed from this device.'); });
+$('model').addEventListener('change', () => { try { localStorage.setItem(MODEL, $('model').value); } catch (e) {} });
+
+const toB64 = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
+async function askAPI(blob) {
+  const data = await toB64(blob);
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': getKey(), 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+    body: JSON.stringify({ model: $('model').value, max_tokens: 4000, messages: [{ role: 'user', content: [
+      { type: 'image', source: { type: 'base64', media_type: blob.type || 'image/jpeg', data } },
+      { type: 'text', text: PROMPT } ] }] })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw { status: r.status, message: j?.error?.message };
+  const text = (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+  const m = text.match(/\{[\s\S]*\}/);
+  try { return JSON.parse(m ? m[0] : text); } catch (e) { throw { parse: true }; }
+}
+async function read(blob) {
+  if (CLAUDE) return await sample.json(PROMPT, { images: [blob], modelTier: 'complex', cache: false });
+  return await askAPI(blob);
+}
+
 async function scan(files) {
   if (!files || !files.length) return;
-  if (!getKey()) { $('keybox').open = true; $('apikey').focus(); status('Add your Anthropic API key in Settings first.', 'err'); $('cam').value = $('pick').value = ''; return; }
+  if (CLAUDE && !sample) { status('Receipt reading isn\'t available in this view.', 'err'); return; }
+  if (!CLAUDE && !getKey()) { $('keybox').open = true; $('apikey').focus(); status('Add your Anthropic API key in Settings first.', 'err'); $('cam').value = $('pick').value = ''; return; }
   $('cam').disabled = $('pick').disabled = true;
+  let total = 0;
   try {
     for (let n = 0; n < files.length; n++) {
       const f = files[n];
       const p = $('preview'); p.src = URL.createObjectURL(f); p.style.display = 'block';
       status(files.length > 1 ? `Reading photo ${n+1} of ${files.length}…` : 'Reading receipts… this takes about 20–40 seconds.');
-      const blob = await shrink(f);
-      const out = await askClaude(blob);
+      const out = await read(await shrink(f));
       const list = Array.isArray(out?.receipts) ? out.receipts : Array.isArray(out) ? out : [];
-      const fresh = list.map(r => ({
-        date: String(r.date||''), tyc: digits(r.tyc), tycUnsure: !!r.tyc_unsure,
-        barcode: digits(r.barcode), subtotal: String(r.subtotal||'').replace(/[^\d.]/g,''),
-        trs: digits(r.trs), lane: String(+digits(r.lane) || digits(r.lane))
-      }));
-      const known = new Set(rows.map(r => r.barcode));
-      const added = fresh.filter(r => !r.barcode || !known.has(r.barcode));
-      const dup = fresh.length - added.length;
-      rows.push(...added); render();
-      const flagged = added.filter(r => check(r).notes.length).length;
-      status(`Found ${fresh.length} receipt${fresh.length===1?'':'s'}${dup?`, skipped ${dup} already in the list`:''}.${flagged?` ${flagged} highlighted to check.`:''}`, flagged ? 'err' : 'ok');
+      const fresh = list.map(r => ({ s: true, u: !!r.tyc_unsure, c: [
+        fmtDate(String(r.date || '')), digits(r.tyc), digits(r.barcode),
+        String(r.subtotal || '').replace(/[^\d.]/g, ''), digits(r.trs), String(+digits(r.lane) || digits(r.lane)) ] }));
+      if (!fresh.length) continue;
+      if (n === 0) pushUndo();
+      const at = lastFilled(); rows.length = at; rows.push(...fresh); total += fresh.length;
+      render();
     }
+    const {extra} = dupInfo();
+    const flagged = rows.slice(-total).filter(r => check(r).notes.length).length;
+    $('wrap').scrollTop = $('wrap').scrollHeight;
+    status(total ? `Added ${total} receipt${total===1?'':'s'}.${flagged?` ${flagged} to check.`:''}${extra.size?` ${extra.size} duplicate${extra.size>1?'s':''} in the sheet.`:''}` : 'No receipts found in that photo.', total && !flagged && !extra.size ? 'ok' : 'err');
   } catch (e) {
-    if (e?.status === 401) { status('The API key was rejected. Check it in Settings.', 'err'); $('keybox').open = true; }
+    if (e?.code === 'not_granted') status('Reading needs your permission. Tap the photo button again and allow it.', 'err');
+    else if (e?.code === 'rate_limited') status('Too many scans just now. Wait a minute and try again.', 'err');
+    else if (e?.status === 401) { status('The API key was rejected. Check it in Settings.', 'err'); $('keybox').open = true; }
     else if (e?.status === 429 || e?.status === 529) status('Anthropic is busy or rate-limited. Wait a minute and try again.', 'err');
+    else if (e?.status === 400 && /credit/i.test(e.message || '')) status('Your API account is out of credits. Add some at platform.claude.com.', 'err');
     else if (e?.status) status(`API error ${e.status}: ${e.message || 'request failed'}`, 'err');
     else if (e?.parse) status('Claude answered but not in the expected format. Try the photo again.', 'err');
-    else status('Couldn\'t reach Anthropic. Check your connection and try again.', 'err');
+    else status('Couldn\'t read that photo. Check your connection and try again.', 'err');
   } finally {
     $('cam').disabled = $('pick').disabled = false;
     $('cam').value = $('pick').value = '';
   }
 }
-
 $('cam').addEventListener('change', e => scan([...e.target.files]));
 $('pick').addEventListener('change', e => scan([...e.target.files]));
 
+/* ---------- start ---------- */
 try {
-  rows = JSON.parse(localStorage.getItem('rcpt-rows') || '[]') || [];
+  const saved = JSON.parse(localStorage.getItem('rcpt-rows') || '[]') || [];
+  rows = saved.map(r => r && Array.isArray(r.c) ? r
+    : { s: true, u: !!r.tycUnsure, c: [r.date || '', r.tyc || '', r.barcode || '', r.subtotal || '', r.trs || '', r.lane || ''] }); // older format
   const o = JSON.parse(localStorage.getItem('rcpt-opts') || '{}');
-  if (o.dfmt) $('dfmt').value = o.dfmt; $('hdr').checked = !!o.hdr;
+  if (o.dfmt) $('dfmt').value = o.dfmt;
+  $('hdr').checked = !!o.hdr;
+  const m = localStorage.getItem(MODEL); if (m) $('model').value = m;
 } catch (e) { rows = []; }
-const start = d => { if (Array.isArray(d?.rows) && d.rows.length) rows = d.rows; render(); };
+
+if (CLAUDE) {
+  window.claude.use('sample').then(s => { sample = s; if (!s) status('Receipt reading isn\'t available in this view.', 'err'); });
+} else {
+  $('keybox').hidden = false; showKeyState();
+}
+const start = d => { if (Array.isArray(d?.rows) && d.rows.length) rows = d.rows; if (!rows.length) rows.push(blank()); render(); };
 window.claude?.hot?.snapshot(() => ({rows}));
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
 
-
-addEventListener('claude:export', e => e.detail.setRows('#tbl', rows.map(r => ({Date:fmtDate(r.date),'TYC card':r.tyc,Barcode:r.barcode,Subtotal:r.subtotal,'Trs #':r.trs,Lane:r.lane}))));
+addEventListener('claude:export', e => e.detail.setRows('#tbl', rows.map(r => Object.fromEntries(NAMES.map((n, i) => [n, r.c[i]])))));
 }
 </script>
 </body>
