@@ -139,6 +139,7 @@ details.raw summary{font-weight:500;color:var(--mut)}
 <h2 id="h-rows" style="font-size:22px">Sheet</h2>
 <div class="acts">
 <button id="copy">Copy all</button>
+<button id="xlsx" class="alt">Download Excel</button>
 <button id="dedupe" class="dupbtn" disabled>Remove duplicates</button>
 <button id="undo" class="alt" disabled>Undo</button>
 <button id="addrow" class="alt">+ Row</button>
@@ -208,6 +209,7 @@ function check(r) {
   const t = digits(tyc);
   if (r.s && !t) { bad.add(1); notes.push('No card number read'); }
   else if (t && !t.startsWith('45')) { bad.add(1); notes.push('TYC card should start with 45'); }
+  else if (t && t.length !== 11) { bad.add(1); notes.push(`TYC has ${t.length} digits (usually 11)`); }
   else if (r.u) { bad.add(1); notes.push('Card number hard to read'); }
   if (sub.trim() && !/^\$?\s*\d+(\.\d{1,2})?$/.test(sub.trim().replace(/,/g,''))) { bad.add(3); notes.push('Check subtotal'); }
   if (r.s && r.f !== 'handwritten' && !date.trim()) { bad.add(0); notes.push('No date read'); }
@@ -354,6 +356,116 @@ $('copy').addEventListener('click', async () => {
   const text = tsv(), n = text ? text.split('\n').length - ($('hdr').checked ? 1 : 0) : 0;
   try { await navigator.clipboard.writeText(text); status(`Copied ${n} row${n===1?'':'s'}. Paste into the first cell in Excel.`, 'ok'); }
   catch (e) { const d = $('tsv').closest('details'); d.open = true; $('tsv').focus(); $('tsv').select(); status('Copy was blocked here — the text below is selected, copy it from there.', 'err'); }
+});
+
+/* ---------- Excel download ---------- */
+// Minimal .xlsx writer: a few XML parts in an uncompressed zip, no library needed.
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = b => { let c = ~0; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return ~c >>> 0; };
+function zip(files) {          // files: [{name, data: string}]
+  const enc = new TextEncoder(), parts = [], cent = []; let off = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), data = enc.encode(f.data), crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(8, 0, true);
+    h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true);
+    parts.push(new Uint8Array(h.buffer), name, data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true);
+    c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, name.length, true); c.setUint32(42, off, true);
+    cent.push(new Uint8Array(c.buffer), name);
+    off += 30 + name.length + data.length;
+  }
+  const size = cent.reduce((s, p) => s + p.length, 0);
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...cent, new Uint8Array(e.buffer)], {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+const xe = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+const colL = i => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[i];
+// cell: {t:'s'|'n', v, s: styleIndex, f: formula}
+function sheetXml(grid, widths, lastData) {
+  const rowsXml = grid.map((cells, ri) => `<row r="${ri+1}">${cells.map((c, ci) => {
+    if (!c) return '';
+    const ref = colL(ci) + (ri + 1), st = c.s ? ` s="${c.s}"` : '';
+    if (c.f) return `<c r="${ref}"${st}><f>${xe(c.f)}</f><v>${c.v}</v></c>`;
+    if (c.t === 'n') return `<c r="${ref}"${st}><v>${c.v}</v></c>`;
+    return `<c r="${ref}"${st} t="inlineStr"><is><t xml:space="preserve">${xe(c.v)}</t></is></c>`;
+  }).join('')}</row>`).join('');
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.map((w, i) => `<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rowsXml}</sheetData><autoFilter ref="A1:G${lastData}"/></worksheet>`;
+}
+function stylesXml(dateFmt) {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="${xe(dateFmt)}"/><numFmt numFmtId="165" formatCode="&quot;$&quot;#,##0.00"/></numFmts><fonts count="3"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1240E0"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="7"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="165" fontId="2" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+}
+function workbookBlob(sheet, styles) {
+  const ct = 'http://schemas.openxmlformats.org/package/2006/content-types', rel = 'http://schemas.openxmlformats.org/package/2006/relationships', od = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  return zip([
+    {name: '[Content_Types].xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="${ct}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`},
+    {name: '_rels/.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${rel}"><Relationship Id="rId1" Type="${od}/officeDocument" Target="xl/workbook.xml"/></Relationships>`},
+    {name: 'xl/workbook.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${od}"><sheets><sheet name="Receipts" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Receipts!$A$1:$G$${sheet.last}</definedName></definedNames></workbook>`},
+    {name: 'xl/_rels/workbook.xml.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${rel}"><Relationship Id="rId1" Type="${od}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${od}/styles" Target="styles.xml"/></Relationships>`},
+    {name: 'xl/worksheets/sheet1.xml', data: sheet.xml},
+    {name: 'xl/styles.xml', data: styles}
+  ]);
+}
+function excelDate(v) {
+  v = v.trim(); let y, m, d, mm;
+  if ((mm = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) [y, m, d] = [mm[1], mm[2], mm[3]];
+  else if ((mm = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/))) [y, m, d] = $('dfmt').value === 'dmy' ? [mm[3], mm[2], mm[1]] : [mm[3], mm[1], mm[2]];
+  else return null;
+  if (+m < 1 || +m > 12 || +d < 1 || +d > 31) return null;
+  return (Date.UTC(+y, m - 1, +d) - Date.UTC(1899, 11, 30)) / 864e5;
+}
+async function buildXlsx() {
+  const list = rows.map((r, i) => [r, i]).filter(([r]) => r.c.some(v => v.trim()));
+  const {inGroup, first} = dupInfo();
+  const fmt = $('dfmt').value === 'iso' ? 'yyyy-mm-dd' : $('dfmt').value === 'dmy' ? 'dd/mm/yyyy' : 'mm/dd/yyyy';
+  const DATE = 1, MONEY = 2, TEXT = 3, HEAD = 4, BMONEY = 5, BOLD = 6;
+  const aoa = [[...NAMES, 'Check'].map(v => ({t: 's', v, s: HEAD}))];
+  let sum = 0;
+  list.forEach(([r, i]) => {
+    const [date, tyc, bc, sub, trs, lane] = r.c.map(v => v.trim());
+    const ser = date ? excelDate(date) : null;
+    const amt = parseFloat(sub.replace(/[$,\s]/g, ''));
+    if (!isNaN(amt)) sum += amt;
+    const notes = check(r).notes;
+    if (inGroup.has(i)) notes.unshift(first.get(keyOf(r)) === i ? 'Duplicated below' : 'Duplicate barcode');
+    aoa.push([
+      ser != null ? {t: 'n', v: ser, s: DATE} : {t: 's', v: date},
+      {t: 's', v: tyc, s: TEXT}, {t: 's', v: bc, s: TEXT},
+      !isNaN(amt) ? {t: 'n', v: amt, s: MONEY} : {t: 's', v: sub},
+      {t: 's', v: trs, s: TEXT},
+      lane && /^\d+$/.test(lane) ? {t: 'n', v: +lane} : {t: 's', v: lane},
+      notes.length ? {t: 's', v: notes.join('. ')} : null
+    ]);
+  });
+  const n = aoa.length;
+  aoa.push([]);
+  aoa.push([{t: 's', v: 'Total', s: BOLD}, null, null, {t: 'n', v: Math.round(sum * 100) / 100, f: `SUBTOTAL(109,D2:D${n})`, s: BMONEY}]);
+  aoa.push([{t: 's', v: 'Receipts'}, null, null, {t: 'n', v: n - 1, f: `COUNTA(C2:C${n})`}]);
+  const blob = workbookBlob({xml: sheetXml(aoa, [12, 16, 18, 12, 10, 7, 40], n), last: n}, stylesXml(fmt));
+  return {data: blob, count: n - 1};
+}
+let dl = null;
+$('xlsx').addEventListener('click', async () => {
+  const b = $('xlsx'); b.disabled = true; const old = b.textContent; b.textContent = 'Preparing…';
+  const now = new Date(), pad = x => String(x).padStart(2, '0');
+  const filename = `Receipts ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}.xlsx`;
+  try {
+    const {data, count} = await buildXlsx();
+    if (CLAUDE) {
+      dl = dl || await window.claude.use('downloads');
+      if (!dl) throw new Error('nodl');
+      await dl.save({filename, data});
+    } else {
+      const url = URL.createObjectURL(data);
+      const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+    status(`Downloaded ${filename} (${count} row${count === 1 ? '' : 's'}).`, 'ok');
+  } catch (e) {
+    status(e?.message === 'nodl' ? 'Downloads aren\'t available in this view. Use Copy all instead.' : 'Download was cancelled or failed.', 'err');
+  } finally { b.disabled = false; b.textContent = old; }
 });
 
 /* ---------- reading receipts ---------- */

@@ -6,6 +6,7 @@ Take one photo of several Longo's receipts or handwritten slips on your phone an
 |---|---|---|---|---|---|
 
 - Receipts are read by Claude through the Anthropic API. Open **Settings** on the page, paste your API key (from console.anthropic.com), and save it. The key stays in your browser's local storage and is sent only to `api.anthropic.com`.
+- **Download Excel** saves an .xlsx (card numbers and Trs # kept as text so leading zeros stay, real dates, $ subtotals, a Check column and a total).
 - **Copy rows** copies tab-separated text, so pasting into the first cell in Excel fills all six columns.
 - Paste your existing table (from Excel) into the **Paste your existing table** box or straight into any grid cell; scans are added below it.
 - Duplicate rows (same barcode, or identical rows) are highlighted yellow; **Remove duplicates** keeps the first copy, and **Undo** brings them back.
