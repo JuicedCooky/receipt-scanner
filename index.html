@@ -71,6 +71,23 @@ a{color:var(--sel)}
 </div>
 </details>
 
+<details class="keybox" id="ghbox" hidden>
+<summary id="ghsum">Sync across devices (GitHub)</summary>
+<div class="keyrow">
+<p>Saves the sheet to a file in a GitHub repo so every phone or computer that uses the same token sees the same rows. Use a <b>private</b> repo: card numbers in a public repo are visible to anyone.</p>
+<label for="ghtoken">GitHub token</label>
+<input id="ghtoken" type="password" autocomplete="off" placeholder="github_pat_…" spellcheck="false">
+<label for="ghrepo">Repo (owner/name)</label>
+<input id="ghrepo" autocomplete="off" spellcheck="false" value="JuicedCooky/receipt-data">
+<label for="ghpath">File in repo</label>
+<input id="ghpath" autocomplete="off" spellcheck="false" value="data/receipts.json">
+<label for="ghbranch">Branch</label>
+<input id="ghbranch" autocomplete="off" spellcheck="false" value="main">
+<div class="acts"><button id="ghsave">Connect &amp; sync</button><button id="ghoff" class="alt">Disconnect this device</button></div>
+<p>Make a fine-grained token at <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens</a>: Repository access → <i>Only select repositories</i> → your data repo; Permissions → <i>Contents: Read and write</i>. The token is stored only in this browser.</p>
+</div>
+</details>
+
 <section class="panel" aria-labelledby="h-scan">
 <h2 id="h-scan" style="font-size:22px">Scan receipts</h2>
 <div class="acts">
@@ -148,7 +165,7 @@ details.raw summary{font-weight:500;color:var(--mut)}
 <tbody id="rows"></tbody>
 </table>
 </div>
-<div class="sb" aria-live="polite"><span><b id="nrows">0</b> rows</span><span class="d"><b id="ndup">0</b> duplicates</span><span class="f"><b id="nflag">0</b> to check</span></div>
+<div class="sb" aria-live="polite"><span id="syncst" hidden></span><span><b id="nrows">0</b> rows</span><span class="d"><b id="ndup">0</b> duplicates</span><span class="f"><b id="nflag">0</b> to check</span></div>
 <div class="opt"><label><input type="checkbox" id="hdr"> Include header row when copying</label></div>
 <p class="hint">Yellow rows share a barcode with another row (or are identical). <b>Remove duplicates</b> keeps the first copy. Orange cells failed a check: the barcode should contain the lane and Trs #. Column G is only a note and is never copied.</p>
 <details class="raw"><summary>Show copy text (if Copy doesn't work, select this and copy)</summary><textarea id="tsv" readonly></textarea></details>
@@ -171,7 +188,10 @@ const blank = () => ({c:Array(NC).fill(''), u:false, s:false});
 function status(msg, cls) { const s = $('status'); s.textContent = msg; s.className = cls || ''; }
 
 let saveT;
-function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem('rcpt-rows', JSON.stringify(rows)); localStorage.setItem('rcpt-opts', JSON.stringify({hdr:$('hdr').checked, dfmt:$('dfmt').value})); } catch(e) {} }, 250); }
+function save() {
+  clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem('rcpt-rows', JSON.stringify(rows)); localStorage.setItem('rcpt-opts', JSON.stringify({hdr:$('hdr').checked, dfmt:$('dfmt').value})); } catch(e) {} }, 250);
+  if (typeof markDirty === 'function') markDirty();
+}
 function pushUndo() { undo.push(JSON.stringify(rows)); if (undo.length > 30) undo.shift(); $('undo').disabled = false; }
 $('undo').addEventListener('click', () => { const s = undo.pop(); if (s) { rows = JSON.parse(s); render(); status('Undone.'); } $('undo').disabled = !undo.length; });
 
@@ -463,6 +483,124 @@ async function scan(files) {
 $('cam').addEventListener('change', e => scan([...e.target.files]));
 $('pick').addEventListener('change', e => scan([...e.target.files]));
 
+/* ---------- GitHub sync ---------- */
+const GH = 'rcpt-gh', GHST = 'rcpt-ghstate';
+let gh = null;                       // {token, repo, path, branch}
+let gs = {sha: null, base: [], dirty: false};   // last synced sha + rows, unsynced flag
+let applying = false, pushT = null, busy = false, again = false;
+const sigOf = r => JSON.stringify(r.c);
+const filled = list => list.filter(r => r.c.some(v => v.trim()));
+function ghLoad() { try { gh = JSON.parse(localStorage.getItem(GH) || 'null'); gs = Object.assign(gs, JSON.parse(localStorage.getItem(GHST) || '{}')); } catch (e) {} }
+function ghPersist() { try { localStorage.setItem(GHST, JSON.stringify(gs)); } catch (e) {} }
+function syncMsg(t, cls) { const s = $('syncst'); s.hidden = !gh; s.textContent = t; s.style.color = cls === 'err' ? 'var(--warn)' : cls === 'ok' ? 'var(--ok)' : ''; }
+function markDirty() {
+  if (applying || !gh) return;
+  gs.dirty = true; ghPersist(); syncMsg('Not synced yet…');
+  clearTimeout(pushT); pushT = setTimeout(syncNow, 2500);
+}
+const b64e = s => btoa(unescape(encodeURIComponent(s)));
+const b64d = s => decodeURIComponent(escape(atob(s.replace(/\s/g, ''))));
+const ghURL = () => `https://api.github.com/repos/${gh.repo.split('/').map(encodeURIComponent).join('/')}/contents/${gh.path.split('/').map(encodeURIComponent).join('/')}`;
+const ghHeaders = () => ({ 'Authorization': `Bearer ${gh.token}`, 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' });
+async function ghGet() {
+  const r = await fetch(`${ghURL()}?ref=${encodeURIComponent(gh.branch)}&_=${Date.now()}`, { headers: ghHeaders(), cache: 'no-store' });
+  if (r.status === 404) return { sha: null, rows: null };
+  if (!r.ok) throw { gh: r.status };
+  const j = await r.json();
+  const data = JSON.parse(b64d(j.content || '') || '{}');
+  return { sha: j.sha, rows: Array.isArray(data.rows) ? data.rows : [] };
+}
+async function ghPut(list, sha) {
+  const body = { message: `Update receipts (${list.length} rows)`, branch: gh.branch,
+    content: b64e(JSON.stringify({ version: 1, updated: new Date().toISOString(), columns: NAMES, rows: list }, null, 1)) };
+  if (sha) body.sha = sha;
+  const r = await fetch(ghURL(), { method: 'PUT', headers: { ...ghHeaders(), 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (r.status === 409 || r.status === 422) throw { conflict: true, gh: r.status };
+  if (!r.ok) throw { gh: r.status };
+  return (await r.json()).content.sha;
+}
+// 3-way merge by row key: keep remote, apply this device's deletions, edits and additions since the last sync
+function merge(base, local, remote) {
+  const bm = new Map(), lm = new Map(), rk = new Set();
+  base.forEach(r => { const k = keyOf(r); if (k) bm.set(k, sigOf(r)); });
+  local.forEach(r => { const k = keyOf(r); if (k) lm.set(k, r); });
+  const out = [];
+  remote.forEach(r => {
+    const k = keyOf(r); if (!k) return; rk.add(k);
+    if (bm.has(k) && !lm.has(k)) return;                                   // deleted here
+    const l = lm.get(k);
+    out.push(l && bm.has(k) && sigOf(l) !== bm.get(k) ? l : r);              // edited here
+  });
+  local.forEach(r => { const k = keyOf(r); if (k && !bm.has(k) && !rk.has(k)) out.push(r); }); // added here
+  return out;
+}
+function applyRemote(list) {
+  applying = true;
+  rows = list.length ? list : [];
+  render();
+  applying = false;
+  try { localStorage.setItem('rcpt-rows', JSON.stringify(rows)); } catch (e) {}
+}
+async function syncNow() {
+  if (!gh) return;
+  if (busy) { again = true; return; }
+  busy = true; clearTimeout(pushT);
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      syncMsg('Syncing…');
+      const remote = await ghGet();
+      const changedElsewhere = remote.sha !== gs.sha;
+      if (!gs.dirty) {
+        if (remote.rows && changedElsewhere) applyRemote(remote.rows);
+        else if (!remote.rows && filled(rows).length) { gs.dirty = true; continue; } // first sync: upload this device's rows
+        gs.sha = remote.sha; gs.base = filled(rows); break;
+      }
+      const local = filled(rows);
+      const next = remote.rows && changedElsewhere ? merge(gs.base, local, remote.rows) : local;
+      try {
+        const sha = await ghPut(next, remote.sha);
+        if (next !== local) applyRemote(next);
+        gs = { sha, base: next, dirty: false }; break;
+      } catch (e) { if (!e.conflict || attempt === 2) throw e; }   // someone saved at the same moment: merge again
+    }
+    ghPersist();
+    syncMsg(`Synced ${new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}`, 'ok');
+  } catch (e) {
+    ghPersist();
+    const s = e?.gh;
+    syncMsg(s === 401 ? 'Sync failed: token rejected' : s === 403 ? 'Sync failed: token lacks access to that repo' : s === 404 ? 'Sync failed: repo or branch not found' : s ? `Sync failed (GitHub ${s})` : 'Offline: changes kept on this device', 'err');
+    if (s === 401 || s === 403 || s === 404) $('ghbox').open = true;
+  } finally {
+    busy = false;
+    if (again) { again = false; setTimeout(syncNow, 300); }
+  }
+}
+function showGh() {
+  $('ghsum').textContent = gh ? `Sync across devices: on (${gh.repo})` : 'Sync across devices (GitHub): off';
+  if (gh) { $('ghrepo').value = gh.repo; $('ghpath').value = gh.path; $('ghbranch').value = gh.branch; }
+  $('syncst').hidden = !gh;
+}
+$('ghsave').addEventListener('click', () => {
+  const token = $('ghtoken').value.trim() || gh?.token;
+  const repo = $('ghrepo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '');
+  const path = $('ghpath').value.trim().replace(/^\/+/, '') || 'data/receipts.json';
+  const branch = $('ghbranch').value.trim() || 'main';
+  if (!token) { syncMsg('Paste a GitHub token first.', 'err'); $('syncst').hidden = false; return; }
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { status('Repo should look like owner/name.', 'err'); return; }
+  const changed = !gh || gh.repo !== repo || gh.path !== path || gh.branch !== branch;
+  gh = { token, repo, path, branch };
+  if (changed) gs = { sha: null, base: [], dirty: false };   // new target: pull it, or upload this sheet if the file is new
+  try { localStorage.setItem(GH, JSON.stringify(gh)); } catch (e) {}
+  $('ghtoken').value = ''; $('ghbox').open = false; showGh(); syncNow();
+});
+$('ghoff').addEventListener('click', () => {
+  gh = null; gs = { sha: null, base: [], dirty: false };
+  try { localStorage.removeItem(GH); localStorage.removeItem(GHST); } catch (e) {}
+  showGh(); status('Sync turned off on this device. Your rows stay here.');
+});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
+addEventListener('online', syncNow);
+
 /* ---------- start ---------- */
 try {
   const saved = JSON.parse(localStorage.getItem('rcpt-rows') || '[]') || [];
@@ -478,8 +616,9 @@ if (CLAUDE) {
   window.claude.use('sample').then(s => { sample = s; if (!s) status('Receipt reading isn\'t available in this view.', 'err'); });
 } else {
   $('keybox').hidden = false; showKeyState();
+  $('ghbox').hidden = false; ghLoad(); showGh();
 }
-const start = d => { if (Array.isArray(d?.rows) && d.rows.length) rows = d.rows; if (!rows.length) rows.push(blank()); render(); };
+const start = d => { if (Array.isArray(d?.rows) && d.rows.length) rows = d.rows; applying = true; render(); applying = false; if (gh) syncNow(); };
 window.claude?.hot?.snapshot(() => ({rows}));
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
 
