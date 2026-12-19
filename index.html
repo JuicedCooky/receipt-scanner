@@ -78,7 +78,7 @@ a{color:var(--sel)}
 <label class="btn alt">Choose photos<input id="pick" type="file" accept="image/*" multiple></label>
 </div>
 <img id="preview" alt="Photo being scanned">
-<p id="status" role="status">Lay 3–5 receipts flat side by side in good light, with the pen numbers visible.</p>
+<p id="status" role="status">Lay 3–5 receipts or handwritten slips flat side by side in good light. Crossed-out and cut-off entries are skipped.</p>
 <div class="opt"><label>Date format for scanned rows
 <select id="dfmt"><option value="mdy">12/19/2026</option><option value="iso">2026-12-19</option><option value="dmy">19/12/2026</option></select></label></div>
 </section>
@@ -185,10 +185,12 @@ function check(r) {
     if (trs.trim() && b.slice(6,12) !== digits(trs).padStart(6,'0').slice(-6)) { bad.add(4); bad.add(2); notes.push('Trs # not in barcode'); }
     if (lane.trim() && +b.slice(4,6) !== +digits(lane)) { bad.add(5); notes.push('Lane not in barcode'); }
   }
-  if (r.s && !digits(tyc)) { bad.add(1); notes.push('No card number read'); }
+  const t = digits(tyc);
+  if (r.s && !t) { bad.add(1); notes.push('No card number read'); }
+  else if (t && !t.startsWith('45')) { bad.add(1); notes.push('TYC card should start with 45'); }
   else if (r.u) { bad.add(1); notes.push('Card number hard to read'); }
   if (sub.trim() && !/^\$?\s*\d+(\.\d{1,2})?$/.test(sub.trim().replace(/,/g,''))) { bad.add(3); notes.push('Check subtotal'); }
-  if (r.s && !date.trim()) { bad.add(0); notes.push('No date read'); }
+  if (r.s && r.f !== 'handwritten' && !date.trim()) { bad.add(0); notes.push('No date read'); }
   return {bad, notes};
 }
 function keyOf(r) {
@@ -351,18 +353,27 @@ async function shrink(file) {
   return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.5));
 }
 
-const PROMPT = `You are reading a photo that contains one or more Longo's grocery store receipts (Ontario, Canada). Extract one record per receipt visible in the photo, ordered left to right, then top to bottom. Skip a receipt only if its printed details are completely unreadable.
+const PROMPT = `You are reading a photo of transaction records from Longo's grocery stores (Ontario, Canada). The photo can contain EITHER or BOTH of two formats, and usually several records. Extract every record. Order: left to right by receipt or slip, and top to bottom within a slip.
 
-Each receipt looks like this (example values):
+FORMAT B, HANDWRITTEN SLIPS: small pieces of paper with handwritten entries, several per slip, separated by hand-drawn lines. Each entry has:
+- TYC card number: about 11 digits, ALWAYS starting with "45" (e.g. "45600108333"). The "45" can look like "4s", "As" or "u5"; it is always 45.
+- 13-digit barcode number starting with "99" (e.g. "9917048400970"), usually on the line below the TYC number.
+- A 6-digit Trs # off to the right (e.g. "840097").
+- A lane written as "#" plus a number (e.g. "#4", "#31").
+There is no date or subtotal on these: return "" for date and subtotal. IGNORE anything crossed or struck out. IGNORE entries on slips that are cut off by the edge of the photo or covered by another slip, so that the numbers are not fully visible; never guess hidden digits.
+
+FORMAT A, PRINTED RECEIPTS. Skip a receipt only if its printed details are completely unreadable.
+
+Each printed receipt looks like this (example values):
 - At the very top, a number handwritten in pen (usually blue), e.g. "451 702 16847". This is the TYC card number. Return digits only, no spaces (e.g. "45170216847"). Read it carefully: handwritten 4 can look like "u", 0 like "U". If any digit is genuinely uncertain, set tyc_unsure to true.
 - Header line like "#017-002 12/19/2026 11:16:04": 017 is the store, 002 is the LANE, then the date in MM/DD/YYYY.
 - Line like "Inv#:00062251 Trs#:163244": Trs# is the transaction number (here 163244).
 - "Subtotal" amount near the totals, e.g. $92.19 (the pre-tax subtotal, NOT the Total with tax).
 - A 13-digit number printed under the barcode near the bottom, e.g. "9917021632442". Copy every digit exactly.
-The barcode usually equals 99 + store(2 digits) + lane(2 digits) + Trs#(6 digits) + 1 check digit; use this to cross-check your reading, but report what is printed.
+For BOTH formats: the barcode equals 99 + store(2 digits) + lane(2 digits) + Trs#(6 digits) + 1 check digit, e.g. 99|17|04|840097|0 for lane 4, Trs 840097. Use this to cross-check and resolve hard-to-read digits between the barcode, Trs # and lane, but report what is written. TYC card numbers always start with 45. If any TYC digit is genuinely uncertain, set tyc_unsure to true.
 
 Return ONLY JSON in this shape, no other text:
-{"receipts":[{"date":"YYYY-MM-DD","tyc":"45170216847","tyc_unsure":false,"barcode":"9917021632442","subtotal":"92.19","trs":"163244","lane":"2"}]}
+{"receipts":[{"format":"printed","date":"YYYY-MM-DD","tyc":"45170216847","tyc_unsure":false,"barcode":"9917021632442","subtotal":"92.19","trs":"163244","lane":"2"},{"format":"handwritten","date":"","tyc":"45600108333","tyc_unsure":false,"barcode":"9917048400970","subtotal":"","trs":"840097","lane":"4"}]}
 Rules: date as YYYY-MM-DD; subtotal as a plain number with 2 decimals, no $; lane as a plain number without leading zeros; use "" for any field you cannot find.`;
 
 /* API-key mode (outside claude.ai) */
@@ -417,9 +428,15 @@ async function scan(files) {
       status(files.length > 1 ? `Reading photo ${n+1} of ${files.length}…` : 'Reading receipts… this takes about 20–40 seconds.');
       const out = await read(await shrink(f));
       const list = Array.isArray(out?.receipts) ? out.receipts : Array.isArray(out) ? out : [];
-      const fresh = list.map(r => ({ s: true, u: !!r.tyc_unsure, c: [
-        fmtDate(String(r.date || '')), digits(r.tyc), digits(r.barcode),
-        String(r.subtotal || '').replace(/[^\d.]/g, ''), digits(r.trs), String(+digits(r.lane) || digits(r.lane)) ] }));
+      const fresh = list.map(r => {
+        const bc = digits(r.barcode);
+        let trs = digits(r.trs), lane = digits(r.lane);
+        // fill a missing Trs # or lane from the barcode (99 store lane trs check)
+        if (bc.length === 13) { if (!trs) trs = bc.slice(6, 12); if (!lane) lane = bc.slice(4, 6); }
+        return { s: true, f: r.format === 'handwritten' ? 'handwritten' : 'printed', u: !!r.tyc_unsure, c: [
+          fmtDate(String(r.date || '')), digits(r.tyc), bc,
+          String(r.subtotal || '').replace(/[^\d.]/g, ''), trs, lane ? String(+lane) : '' ] };
+      });
       if (!fresh.length) continue;
       if (n === 0) pushUndo();
       const at = lastFilled(); rows.length = at; rows.push(...fresh); total += fresh.length;

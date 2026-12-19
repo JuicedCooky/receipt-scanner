@@ -1,6 +1,6 @@
 # Receipt row scanner
 
-Take one photo of several Longo's receipts on your phone and get spreadsheet rows to paste into Excel:
+Take one photo of several Longo's receipts or handwritten slips on your phone and get spreadsheet rows to paste into Excel:
 
 | Date | TYC card | Barcode (13 digits) | Subtotal | Trs # | Lane |
 |---|---|---|---|---|---|
